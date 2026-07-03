@@ -361,7 +361,7 @@ export const JeecgListMixin = {
     },
     modalFormClose() {
       // 关闭页面时，重载列表
-      this.loadData()
+      // this.loadData()
     },
     handleDetail:function(record, type, prefixNo, showPrice){
       this.$refs.modalDetail.show(record, type, prefixNo, showPrice);

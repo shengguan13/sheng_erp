@@ -66,28 +66,14 @@
     </resultMap>
 
     <select id="selectByConditionDepotHead" parameterType="com.jsh.erp.datasource.entities.DepotHeadExample" resultMap="ResultMapEx">
-        select distinct dh.*, s.supplier OrganName, u.username userName, p.name salesManName
+        select dh.*, s.supplier OrganName, u.username userName, p.name salesManName
         from jsh_depot_head dh
-        left join (
-            select di.*, me.bar_code,
-                CASE
-                    WHEN di.sku IS NOT NULL THEN ps.model
-                    ELSE
-                    (
-                    SELECT GROUP_CONCAT(ps2.model SEPARATOR ';')
-                    FROM jsh_product_supplier ps2
-                    WHERE ps2.bar_code = me.bar_code and ifnull(ps2.delete_Flag,'0') !='1'
-                    )
-                END AS supplierModel
-            from jsh_depot_item di
-            left join jsh_product_supplier ps on ps.id = di.sku and ifnull(ps.delete_flag,'0') !='1'
-            left join jsh_material_extend me on di.material_extend_id = me.id and ifnull(me.delete_flag,'0') !='1'
-            where ifnull(di.delete_flag,'0') !='1') di2
-        on dh.id = di2.header_id and ifnull(di2.delete_flag,'0') !='1'
+        left join jsh_depot_item di on di.header_id=dh.id and ifnull(di.delete_flag,'0') !='1'
+        left join jsh_material_extend me on di.material_extend_id = me.id and ifnull(me.delete_flag,'0') !='1'
         left join jsh_supplier s on dh.organ_id=s.id and ifnull(s.delete_Flag,'0') !='1'
         left join jsh_user u on dh.creator=u.id and ifnull(u.Status,'0') !='1'
         left join jsh_person p on dh.sales_man=p.id and ifnull(p.delete_flag,'0') !='1'
-        left join jsh_material m on di2.material_id = m.id and ifnull(m.delete_flag,'0') !='1'
+        left join jsh_material m on di.material_id = m.id and ifnull(m.delete_flag,'0') !='1'
         where 1=1
         <if test="type != null">
             and dh.type=#{type}
@@ -129,9 +115,17 @@
         </if>
         <if test="materialParam != null and materialParam !=''">
             <bind name="bindKey" value="'%'+materialParam+'%'"/>
-            and (di2.bar_code like #{bindKey} or m.name like #{bindKey} or m.color_code like #{bindKey}
-                or m.model like #{bindKey} or m.color like #{bindKey} or m.mat like #{bindKey}
-                or m.other_field5 like #{bindKey} or di2.supplierModel like #{bindKey}  )
+            and (me.bar_code like #{bindKey} or m.name like #{bindKey} or m.color_code like #{bindKey}
+            or m.model like #{bindKey} or m.color like #{bindKey} or m.mat like #{bindKey}
+            or m.other_field5 like #{bindKey}
+            <if test="barCodeList != null and barCodeList.length>0">
+                or me.bar_code in (
+                <foreach collection="barCodeList" item="psBarCode" separator=",">
+                    #{psBarCode}
+                </foreach>
+                )
+            </if>
+            )
         </if>
         <if test="organId != null">
             and dh.organ_id=#{organId}
@@ -147,10 +141,10 @@
             and dh.creator=#{creator}
         </if>
         <if test="depotId != null">
-            and di2.depot_id=#{depotId}
+            and di.depot_id=#{depotId}
         </if>
         <if test="depotArray != null and depotArray !=''">
-            and di2.depot_id in (
+            and di.depot_id in (
             <foreach collection="depotArray" item="depotId" separator=",">
                 #{depotId}
             </foreach>
@@ -175,9 +169,10 @@
         </if>
         <if test="remark != null and remark !=''">
             <bind name="bindRemark" value="'%'+remark+'%'"/>
-            and (dh.remark like #{bindRemark} or di2.remark like #{bindRemark})
+            and (dh.remark like #{bindRemark} or di.remark like #{bindRemark})
         </if>
         and ifnull(dh.delete_flag,'0') !='1'
+        group by dh.id
         order by dh.oper_time desc
         <if test="offset != null and rows != null">
             limit #{offset},#{rows}
@@ -187,24 +182,10 @@
     <select id="countsByDepotHead" resultType="java.lang.Long">
         SELECT
         COUNT(1) from
-        (select distinct dh.* FROM jsh_depot_head dh
-        left join (
-            select di.*, me.bar_code,
-                CASE
-                    WHEN di.sku IS NOT NULL THEN ps.model
-                    ELSE
-                    (
-                    SELECT GROUP_CONCAT(ps2.model SEPARATOR ';')
-                    FROM jsh_product_supplier ps2
-                    WHERE ps2.bar_code = me.bar_code and ifnull(ps2.delete_Flag,'0') !='1'
-                    )
-                END AS supplierModel
-            from jsh_depot_item di
-            left join jsh_product_supplier ps on ps.id = di.sku and ifnull(ps.delete_flag,'0') !='1'
-            left join jsh_material_extend me on di.material_extend_id = me.id and ifnull(me.delete_flag,'0') !='1'
-            where ifnull(di.delete_flag,'0') !='1') di2
-        on dh.id = di2.header_id and ifnull(di2.delete_flag,'0') !='1'
-        left join jsh_material m on di2.material_id = m.Id and ifnull(m.delete_Flag,'0') !='1'
+        (select dh.* FROM jsh_depot_head dh
+        left join jsh_depot_item di on di.header_id=dh.id and ifnull(di.delete_flag,'0') !='1'
+        left join jsh_material_extend me on di.material_extend_id = me.id and ifnull(me.delete_flag,'0') !='1'
+        left join jsh_material m on di.material_id = m.Id and ifnull(m.delete_Flag,'0') !='1'
         left join jsh_person p on dh.sales_man=p.id and ifnull(p.delete_flag,'0') !='1'
         WHERE 1=1
         <if test="type != null">
@@ -247,9 +228,17 @@
         </if>
         <if test="materialParam != null and materialParam !=''">
             <bind name="bindKey" value="'%'+materialParam+'%'"/>
-            and (di2.bar_code like #{bindKey} or m.name like #{bindKey} or m.color_code like #{bindKey}
+            and (me.bar_code like #{bindKey} or m.name like #{bindKey} or m.color_code like #{bindKey}
             or m.model like #{bindKey} or m.color like #{bindKey} or m.mat like #{bindKey}
-            or m.other_field5 like #{bindKey} or di2.supplierModel like #{bindKey} )
+            or m.other_field5 like #{bindKey}
+            <if test="barCodeList != null and barCodeList.length>0">
+                or me.bar_code in (
+                <foreach collection="barCodeList" item="psBarCode" separator=",">
+                    #{psBarCode}
+                </foreach>
+                )
+            </if>
+            )
         </if>
         <if test="organId != null">
             and dh.organ_id=#{organId}
@@ -265,10 +254,10 @@
             and dh.creator=#{creator}
         </if>
         <if test="depotId != null">
-            and di2.depot_id=#{depotId}
+            and di.depot_id=#{depotId}
         </if>
         <if test="depotArray != null and depotArray !=''">
-            and di2.depot_id in (
+            and di.depot_id in (
             <foreach collection="depotArray" item="depotId" separator=",">
                 #{depotId}
             </foreach>
@@ -293,9 +282,201 @@
         </if>
         <if test="remark != null and remark !=''">
             <bind name="bindRemark" value="'%'+remark+'%'"/>
-            and (dh.remark like #{bindRemark} or di2.remark like #{bindRemark})
+            and (dh.remark like #{bindRemark} or di.remark like #{bindRemark})
         </if>
-        and ifnull(dh.delete_Flag,'0') !='1') tb
+        and ifnull(dh.delete_Flag,'0') !='1'
+        group by dh.id) tb
+    </select>
+
+    <select id="selectByConditionDepotHeadFast" parameterType="com.jsh.erp.datasource.entities.DepotHeadExample" resultMap="ResultMapEx">
+        select dh.*, s.supplier OrganName, u.username userName, p.name salesManName
+        from jsh_depot_head dh
+        left join jsh_depot_item di on di.header_id=dh.id and ifnull(di.delete_flag,'0') !='1'
+        left join jsh_supplier s on dh.organ_id=s.id and ifnull(s.delete_Flag,'0') !='1'
+        left join jsh_user u on dh.creator=u.id and ifnull(u.Status,'0') !='1'
+        left join jsh_person p on dh.sales_man=p.id and ifnull(p.delete_flag,'0') !='1'
+        where 1=1
+        <if test="type != null">
+            and dh.type=#{type}
+        </if>
+        <if test="subType != null">
+            and dh.sub_type=#{subType}
+        </if>
+        <if test="statusArray != null and statusArray !=''">
+            and dh.status in (
+            <foreach collection="statusArray" item="status" separator=",">
+                #{status}
+            </foreach>
+            )
+        </if>
+        <if test="purchaseStatusArray != null and purchaseStatusArray !=''">
+            and dh.purchase_status in (
+            <foreach collection="purchaseStatusArray" item="purchaseStatus" separator=",">
+                #{purchaseStatus}
+            </foreach>
+            )
+        </if>
+        <if test="number != null">
+            <bind name="bindNumber" value="'%'+number+'%'"/>
+            and (dh.number like #{bindNumber} or dh.pay_type like #{bindNumber})
+        </if>
+        <if test="linkNumber != null">
+            <bind name="bindLinkNumber" value="'%'+linkNumber+'%'"/>
+            and dh.link_number like #{bindLinkNumber}
+        </if>
+        <if test="beginTime != null">
+            and dh.oper_time >= #{beginTime}
+        </if>
+        <if test="endTime != null">
+            and dh.oper_time &lt;= #{endTime}
+        </if>
+        <if test="salesMan != null">
+            <bind name="bindSalesMan" value="'%'+salesMan+'%'"/>
+            and p.name like #{bindSalesMan}
+        </if>
+        <if test="organId != null">
+            and dh.organ_id=#{organId}
+        </if>
+        <if test="organArray != null and organArray !=''">
+            and dh.organ_id in (
+            <foreach collection="organArray" item="organId" separator=",">
+                #{organId}
+            </foreach>
+            )
+        </if>
+        <if test="creator != null">
+            and dh.creator=#{creator}
+        </if>
+        <if test="depotId != null">
+            and di.depot_id=#{depotId}
+        </if>
+        <if test="depotArray != null and depotArray !=''">
+            and di.depot_id in (
+            <foreach collection="depotArray" item="depotId" separator=",">
+                #{depotId}
+            </foreach>
+            )
+        </if>
+        <if test="creatorArray != null">
+            and dh.creator in (
+            <foreach collection="creatorArray" item="creator" separator=",">
+                #{creator}
+            </foreach>
+            )
+        </if>
+        <if test="accountId != null and accountId !=''">
+            <bind name="bindAccountId" value="'%'+accountId+'%'"/>
+            and (dh.account_id=#{accountId} or dh.account_id_list like #{bindAccountId})
+        </if>
+        <if test="hasDebt != null and hasDebt ==1">
+            and (ifnull(dh.discount_last_money,0)+ifnull(dh.other_money,0)-ifnull(dh.deposit,0)-abs(ifnull(dh.change_amount,0))>0)
+        </if>
+        <if test="hasDebt != null and hasDebt ==0">
+            and (ifnull(dh.discount_last_money,0)+ifnull(dh.other_money,0)-ifnull(dh.deposit,0)-abs(ifnull(dh.change_amount,0))=0)
+        </if>
+        <if test="remark != null and remark !=''">
+            <bind name="bindRemark" value="'%'+remark+'%'"/>
+            and (dh.remark like #{bindRemark} or di.remark like #{bindRemark})
+        </if>
+        and ifnull(dh.delete_flag,'0') !='1'
+        group by dh.id
+        order by dh.oper_time desc
+        <if test="offset != null and rows != null">
+            limit #{offset},#{rows}
+        </if>
+    </select>
+
+    <select id="countsByDepotHeadFast" resultType="java.lang.Long">
+        SELECT
+        COUNT(1) from
+        (select dh.* FROM jsh_depot_head dh
+        left join jsh_depot_item di on di.header_id=dh.id and ifnull(di.delete_flag,'0') !='1'
+        left join jsh_person p on dh.sales_man=p.id and ifnull(p.delete_flag,'0') !='1'
+        WHERE 1=1
+        <if test="type != null">
+            and dh.type=#{type}
+        </if>
+        <if test="subType != null">
+            and dh.sub_type=#{subType}
+        </if>
+        <if test="statusArray != null and statusArray !=''">
+            and dh.status in (
+            <foreach collection="statusArray" item="status" separator=",">
+                #{status}
+            </foreach>
+            )
+        </if>
+        <if test="purchaseStatusArray != null and purchaseStatusArray !=''">
+            and dh.purchase_status in (
+            <foreach collection="purchaseStatusArray" item="purchaseStatus" separator=",">
+                #{purchaseStatus}
+            </foreach>
+            )
+        </if>
+        <if test="number != null">
+            <bind name="bindNumber" value="'%'+number+'%'"/>
+            and (dh.number like #{bindNumber} or dh.pay_type like #{bindNumber})
+        </if>
+        <if test="linkNumber != null">
+            <bind name="bindLinkNumber" value="'%'+linkNumber+'%'"/>
+            and dh.link_number like #{bindLinkNumber}
+        </if>
+        <if test="beginTime != null">
+            and dh.oper_time >= #{beginTime}
+        </if>
+        <if test="endTime != null">
+            and dh.oper_time &lt;= #{endTime}
+        </if>
+        <if test="salesMan != null">
+            <bind name="bindSalesMan" value="'%'+salesMan+'%'"/>
+            and p.name like #{bindSalesMan}
+        </if>
+        <if test="organId != null">
+            and dh.organ_id=#{organId}
+        </if>
+        <if test="organArray != null and organArray !=''">
+            and dh.organ_id in (
+            <foreach collection="organArray" item="organId" separator=",">
+                #{organId}
+            </foreach>
+            )
+        </if>
+        <if test="creator != null">
+            and dh.creator=#{creator}
+        </if>
+        <if test="depotId != null">
+            and di.depot_id=#{depotId}
+        </if>
+        <if test="depotArray != null and depotArray !=''">
+            and di.depot_id in (
+            <foreach collection="depotArray" item="depotId" separator=",">
+                #{depotId}
+            </foreach>
+            )
+        </if>
+        <if test="creatorArray != null">
+            and dh.creator in (
+            <foreach collection="creatorArray" item="creator" separator=",">
+                #{creator}
+            </foreach>
+            )
+        </if>
+        <if test="accountId != null and accountId !=''">
+            <bind name="bindAccountId" value="'%'+accountId+'%'"/>
+            and (dh.account_id=#{accountId} or dh.account_id_list like #{bindAccountId})
+        </if>
+        <if test="hasDebt != null and hasDebt ==1">
+            and (ifnull(dh.discount_last_money,0)+ifnull(dh.other_money,0)-ifnull(dh.deposit,0)-abs(ifnull(dh.change_amount,0))>0)
+        </if>
+        <if test="hasDebt != null and hasDebt ==0">
+            and (ifnull(dh.discount_last_money,0)+ifnull(dh.other_money,0)-ifnull(dh.deposit,0)-abs(ifnull(dh.change_amount,0))=0)
+        </if>
+        <if test="remark != null and remark !=''">
+            <bind name="bindRemark" value="'%'+remark+'%'"/>
+            and (dh.remark like #{bindRemark} or di.remark like #{bindRemark})
+        </if>
+        and ifnull(dh.delete_Flag,'0') !='1'
+        group by dh.id) tb
     </select>
 
     <select id="findMaterialsListMapByHeaderIdList" resultType="com.jsh.erp.datasource.vo.MaterialsListVo">

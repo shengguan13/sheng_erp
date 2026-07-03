@@ -153,9 +153,18 @@ public class DepotHeadService {
             Map<Long, String> accountMap = accountService.getAccountMap();
             beginTime = Tools.parseDayToTime(beginTime, BusinessConstants.DAY_FIRST_TIME);
             endTime = Tools.parseDayToTime(endTime, BusinessConstants.DAY_LAST_TIME);
-            List<DepotHeadVo4List> list = depotHeadMapperEx.selectByConditionDepotHead(type, subType, creatorArray,
-                    hasDebt, statusArray, purchaseStatusArray, number, linkNumber, beginTime, endTime, salesMan,
-                    materialParam, organId, organArray, creator, depotId, depotArray, accountId, remark, offset, rows);
+            List<DepotHeadVo4List> list;
+            if (materialParam != null && !materialParam.isEmpty()) {
+                List<ProductSupplierVo4Info> psList = productSupplierService.select(null, materialParam, null, null);
+                String[] barCodeList = psList.stream().map(ProductSupplier::getBarCode).distinct().toArray(String[]::new);
+                list = depotHeadMapperEx.selectByConditionDepotHead(type, subType, creatorArray,
+                        hasDebt, statusArray, purchaseStatusArray, number, linkNumber, beginTime, endTime, salesMan, barCodeList,
+                        materialParam, organId, organArray, creator, depotId, depotArray, accountId, remark, offset, rows);
+            } else {
+                list = depotHeadMapperEx.selectByConditionDepotHeadFast(type, subType, creatorArray,
+                        hasDebt, statusArray, purchaseStatusArray, number, linkNumber, beginTime, endTime, salesMan,
+                        organId, organArray, creator, depotId, depotArray, accountId, remark, offset, rows);
+            }
             if (null != list) {
                 List<Long> idList = new ArrayList<>();
                 List<String> numberList = new ArrayList<>();
@@ -255,8 +264,15 @@ public class DepotHeadService {
             String[] organArray = getOrganArray(subType, purchaseStatus);
             beginTime = Tools.parseDayToTime(beginTime, BusinessConstants.DAY_FIRST_TIME);
             endTime = Tools.parseDayToTime(endTime, BusinessConstants.DAY_LAST_TIME);
-            result = depotHeadMapperEx.countsByDepotHead(type, subType, creatorArray, hasDebt, statusArray, purchaseStatusArray,
-                    number, linkNumber, beginTime, endTime, salesMan, materialParam, organId, organArray, creator, depotId, depotArray, accountId, remark);
+            if (materialParam != null && !materialParam.isEmpty()) {
+                List<ProductSupplierVo4Info> psList = productSupplierService.select(null, materialParam, null, null);
+                String[] barCodeList = psList.stream().map(ProductSupplier::getBarCode).distinct().toArray(String[]::new);
+                result = depotHeadMapperEx.countsByDepotHead(type, subType, creatorArray, hasDebt, statusArray, purchaseStatusArray, number,
+                        linkNumber, beginTime, endTime, salesMan, barCodeList, materialParam, organId, organArray, creator, depotId, depotArray, accountId, remark);
+            } else {
+                result = depotHeadMapperEx.countsByDepotHeadFast(type, subType, creatorArray, hasDebt, statusArray, purchaseStatusArray,
+                        number, linkNumber, beginTime, endTime, salesMan, organId, organArray, creator, depotId, depotArray, accountId, remark);
+            }
         } catch (Exception e) {
             JshException.readFail(logger, e);
         }
@@ -1117,89 +1133,7 @@ public class DepotHeadService {
         BaseResponseInfo info = new BaseResponseInfo();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
-            int counter = 0;
-            List<DepotAllocation> allocationList = depotAllocationService.getDepotAllocation();
-            Map<String, String> allocationNameToId = new HashMap<>();
-            for (DepotAllocation depotAllocation : allocationList) {
-                allocationNameToId.put(depotAllocation.getAllocation(), depotAllocation.getId().toString());
-            }
-            Map<String, Map<String, DepotItem>> orderNumberToDepotItems = new HashMap<>();
-            Map<String, DepotHead> orderNumberToDepotHead = new HashMap<>();
-            DepotHead depotHead = new DepotHead();
 
-            String headNumber = "QTRK" + sequenceService.buildOnlyNumber();
-            depotHead.setType("入库");
-            depotHead.setSubType("其它");
-            depotHead.setNumber(headNumber);
-            depotHead.setDefaultNumber(headNumber);
-            depotHead.setCreator(63L); // 63-管盛 189-半成品 188-成品
-            depotHead.setStatus("0");
-            depotHead.setPurchaseStatus("0");
-            depotHead.setDeleteFlag("0");
-            orderNumberToDepotHead.put(headNumber, depotHead);
-            for (int i = 1; i < rightRows; i++) {
-                Date dateValue = new Date();
-                try {
-                    //dateValue = new SimpleDateFormat("yyyy/M/d").parse(ExcelUtils.getContent(src, i, 2));
-                    dateValue = new SimpleDateFormat("yyyy/M/d").parse("2024/10/1");
-                } catch (Exception e) {}
-                depotHead.setCreateTime(dateValue);
-                depotHead.setOperTime(dateValue);
-                depotHead.setRemark("导入");
-                String barCode = ExcelUtils.getContent(src, i, 1); //物料编码
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-                if (mList.isEmpty()) {
-                    logger.info("XXXXX 未找到编码： " + barCode);
-                    continue;
-                }
-                String stock = ExcelUtils.getContent(src, i, 2); //数量
-                String allocation = ExcelUtils.getContent(src, i, 0); //货位
-                String batchNumber = ExcelUtils.getContent(src, i, 3); //批次
-                BigDecimal number = BigDecimal.valueOf(Double.parseDouble(stock));
-                DepotItem depotItem = new DepotItem();
-                depotItem.setSnList(allocationNameToId.getOrDefault(allocation, "564"));
-                depotItem.setBatchNumber(batchNumber);
-                depotItem.setDepotId(27L);  // 26-成品 27-半成品 28-原材料
-                depotItem.setOperNumber(number);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-                if (orderNumberToDepotItems.containsKey(headNumber)) {
-                    orderNumberToDepotItems.get(headNumber).put(barCode, depotItem);
-                } else {
-                    orderNumberToDepotItems.put(headNumber, new HashMap<>());
-                    orderNumberToDepotItems.get(headNumber).put(barCode, depotItem);
-                }
-                counter += 1;
-                //if (counter % 1 == 0) {
-                    importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
-                    orderNumberToDepotItems = new HashMap<>();
-                    orderNumberToDepotHead = new HashMap<>();
-                    headNumber = "QTRK" + sequenceService.buildOnlyNumber();
-                    depotHead.setNumber(headNumber);
-                    depotHead.setDefaultNumber(headNumber);
-                    orderNumberToDepotHead.put(headNumber, depotHead);
-                //}
-            }
-//            if (counter % 20 > 0) {
-//                importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
-//            }
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;
@@ -1221,83 +1155,7 @@ public class DepotHeadService {
         BaseResponseInfo info = new BaseResponseInfo();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
-            List<DepotAllocation> allocationList = depotAllocationService.getDepotAllocation();
-            Map<String, String> allocationNameToId = new HashMap<>();
-            for (DepotAllocation depotAllocation : allocationList) {
-                allocationNameToId.put(depotAllocation.getAllocation(), depotAllocation.getId().toString());
-            }
-            for (int i = 1; i < rightRows; i++) {
-                Map<String, Map<String, DepotItem>> orderNumberToDepotItems = new HashMap<>();
-                Map<String, DepotHead> orderNumberToDepotHead = new HashMap<>();
-                Date dateValue = new Date();
-                try {
-                    dateValue = new SimpleDateFormat("yyyy/M/d").parse(ExcelUtils.getContent(src, i, 8));
-                } catch (Exception e) {}
-                DepotHead depotHead = new DepotHead();
-                String headNumber = "QTCK" + sequenceService.buildOnlyNumber();
-                depotHead.setType("出库");
-                depotHead.setSubType("其它");
-                depotHead.setNumber(headNumber);
-                depotHead.setDefaultNumber(headNumber);
-                depotHead.setCreateTime(dateValue);
-                depotHead.setOperTime(dateValue);
-                depotHead.setCreator(63L);
-                depotHead.setStatus("0");
-                depotHead.setPurchaseStatus("0");
-                depotHead.setDeleteFlag("0");
-                depotHead.setRemark(ExcelUtils.getContent(src, i, 6) + ExcelUtils.getContent(src, i, 7));
-                orderNumberToDepotHead.put(headNumber, depotHead);
-                String barCode = ExcelUtils.getContent(src, i, 5); //物料编码
-                String batchNumber = ExcelUtils.getContent(src, i, 3); //批次
-                String allocation = ExcelUtils.getContent(src, i, 4); //货位
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-                if (mList.isEmpty()) {
-                    continue;
-                }
-                String operNumber = ExcelUtils.getContent(src, i, 9); //数量
-                BigDecimal operNumberValue;
-                try {
-                    operNumberValue = BigDecimal.valueOf(Double.parseDouble(operNumber));
-                } catch (Exception e) {
-                    continue;
-                }
-                if (operNumberValue.compareTo(BigDecimal.ZERO) <= 0) {
-                    continue;
-                }
-                DepotItem depotItem = new DepotItem();
-                if (allocationNameToId.containsKey(allocation)) {
-                    depotItem.setSnList(allocationNameToId.get(allocation));
-                }
-                depotItem.setBatchNumber(batchNumber);
-                depotItem.setDepotId(28L);
-                depotItem.setOperNumber(operNumberValue);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-                if (orderNumberToDepotItems.containsKey(headNumber)) {
-                    orderNumberToDepotItems.get(headNumber).put(barCode, depotItem);
-                } else {
-                    orderNumberToDepotItems.put(headNumber, new HashMap<>());
-                    orderNumberToDepotItems.get(headNumber).put(barCode, depotItem);
-                }
-                importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
-            }
+
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;
@@ -1319,106 +1177,7 @@ public class DepotHeadService {
         BaseResponseInfo info = new BaseResponseInfo();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
-            List<Person> personList = personService.getAllPerson();
-            Map<String, Long> nameToId = new HashMap<>();
-            personList.stream().forEach(e -> {
-                if (!nameToId.containsKey(e.getName())) {
-                    nameToId.put(e.getName(), e.getId());
-                }
-            });
-            List<Depot> depotList = depotService.getAllList();
-            Map<String, Long> depotToId = new HashMap<>();
-            depotList.stream().forEach(e -> {
-                if (!depotToId.containsKey(e.getName())) {
-                    depotToId.put(e.getName(), e.getId());
-                }
-            });
-            Map<String, Map<String, DepotItem>> orderNumberToDepotItems = new HashMap<>();
-            Map<String, DepotHead> orderNumberToDepotHead = new HashMap<>();
-            for (int i = 1; i < rightRows; i++) {
-                String date = ExcelUtils.getContent(src, i, 2); //日期
-                Date dateValue;
-                try {
-                    dateValue = new SimpleDateFormat("yyyy/M/d").parse(date);
-                } catch (Exception e) {
-                    continue;
-                }
-                String uniqueId = ExcelUtils.getContent(src, i, 0); //记录ID
-                String applicationNumber = ExcelUtils.getContent(src, i, 1); //采购单号
-                String barCode = ExcelUtils.getContent(src, i, 5); //物料编码
-                String destination = ExcelUtils.getContent(src, i, 7); //收货地
-                String applicant = ExcelUtils.getContent(src, i, 6); //申请人
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-                if (mList.isEmpty()) {
-                    continue;
-                }
-                String operNumber = ExcelUtils.getContent(src, i, 4); //数量
-                BigDecimal operNumberValue;
-                try {
-                    operNumberValue = BigDecimal.valueOf(Double.parseDouble(operNumber));
-                } catch (Exception e) {
-                    continue;
-                }
-                if (operNumberValue.compareTo(BigDecimal.ZERO) <= 0) {
-                    continue;
-                }
 
-                String headNumber = "CGSQ" + sequenceService.buildOnlyNumber();
-                DepotHead depotHead = new DepotHead();
-                depotHead.setType("其它");
-                depotHead.setSubType("采购申请");
-                depotHead.setNumber(headNumber);
-                depotHead.setDefaultNumber(headNumber);
-                depotHead.setDiscountLastMoney(BigDecimal.ONE);
-                depotHead.setTotalPrice(BigDecimal.ZERO.subtract(BigDecimal.ONE));
-                if (!orderNumberToDepotHead.containsKey(applicationNumber)) {
-                    depotHead.setRemark(applicationNumber + ";到货时间:" + ExcelUtils.getContent(src, i, 3) + ";" + uniqueId);
-                } else {
-                    orderNumberToDepotHead.get(applicationNumber).setRemark(
-                            orderNumberToDepotHead.get(applicationNumber).getRemark() + ";" + uniqueId);
-                }
-
-                depotHead.setSalesMan(String.valueOf(nameToId.getOrDefault(applicant, 295L)));
-                depotHead.setCreateTime(dateValue);
-                depotHead.setOperTime(dateValue);
-                depotHead.setCreator(63L);
-                depotHead.setStatus("1");
-                depotHead.setPurchaseStatus("0");
-                depotHead.setDeleteFlag("0");
-
-                DepotItem depotItem = new DepotItem();
-                depotItem.setOperNumber(operNumberValue);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-                depotItem.setAnotherDepotId(depotToId.getOrDefault(destination,34L));
-
-                if (!orderNumberToDepotItems.containsKey(applicationNumber)) {
-                    orderNumberToDepotItems.put(applicationNumber, new HashMap<>());
-                }
-                orderNumberToDepotItems.get(applicationNumber).put(barCode, depotItem);
-
-                if (!orderNumberToDepotHead.containsKey(applicationNumber)) {
-                    orderNumberToDepotHead.put(applicationNumber, depotHead);
-                }
-            }
-            importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;
@@ -1441,109 +1200,10 @@ public class DepotHeadService {
         List<String> errors = new ArrayList<>();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
-            Map<String, Map<String, DepotItem>> customerToDepotItems = new HashMap<>();
-            Map<String, DepotHead> customerToDepotHead = new HashMap<>();
-            int imported = 0, total = 0;
-            for (int i = 1; i < rightRows; i++) {
-                total += 1;
-                String date = ExcelUtils.getContent(src, i, 0); //日期
-                Date dateValue;
-                try {
-                    dateValue = new SimpleDateFormat("yyyy/MM").parse(date);
-                } catch (Exception e) {
-                    errors.add("第" + i + "行日期格式应为yyyy/MM");
-                    continue;
-                }
-                String customer = ExcelUtils.getContent(src, i, 1).trim(); //客户
-                String model = ExcelUtils.getContent(src, i, 2).trim(); //型号
-                String operNumber = ExcelUtils.getContent(src, i, 3); //数量
 
-                List<Supplier> organs = supplierService.selectByExact(customer, "客户", null, null, null, null);
-                if (organs.size() != 1) {
-                    errors.add("第" + i + "行名为【" + customer +  "】的客户未找到或者不止一个");
-                    continue;
-                }
-                List<ProductSupplierVo4Info> psList = productSupplierService.select(organs.get(0).getId().toString(), model, null, null);
-                if (psList.size() != 1) {
-                    errors.add("第" + i + "行【" + customer +  "】客户的零件号【" + model + "】在客商档案里未找到或不止一个");
-                    continue;
-                }
-                String barCode = psList.get(0).getBarCode();
-                BigDecimal operNumberValue;
-                try {
-                    operNumberValue = BigDecimal.valueOf(Double.parseDouble(operNumber));
-                } catch (Exception e) {
-                    errors.add("第" + i + "行数量格式错误： " + operNumber);
-                    continue;
-                }
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-
-                String headNumber = "XSDD" + sequenceService.buildOnlyNumber();
-                DepotHead depotHead = new DepotHead();
-                depotHead.setType("其它");
-                depotHead.setSubType("销售订单");
-                depotHead.setNumber(headNumber);
-                depotHead.setDefaultNumber(headNumber);
-                depotHead.setDiscountLastMoney(BigDecimal.ONE);
-                depotHead.setTotalPrice(BigDecimal.ZERO.subtract(BigDecimal.ONE));
-                depotHead.setOrganId(organs.get(0).getId());
-                depotHead.setCreateTime(new Timestamp(System.currentTimeMillis()));
-                depotHead.setOperTime(new Timestamp(System.currentTimeMillis()));
-                depotHead.setPlanStartTime(dateValue);
-                depotHead.setCreator(63L);
-                depotHead.setPayType("现付");
-                depotHead.setStatus("0");
-                depotHead.setPurchaseStatus("0");
-                depotHead.setDeleteFlag("0");
-
-                DepotItem depotItem = new DepotItem();
-                depotItem.setSku(psList.get(0).getId().toString());
-                depotItem.setOperNumber(operNumberValue);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-
-                if (!customerToDepotItems.containsKey(organs.get(0).getSupplier())) {
-                    customerToDepotItems.put(organs.get(0).getSupplier(), new HashMap<>());
-                }
-                customerToDepotItems.get(organs.get(0).getSupplier()).put(barCode, depotItem);
-                if (!customerToDepotHead.containsKey(organs.get(0).getSupplier())) {
-                    customerToDepotHead.put(organs.get(0).getSupplier(), depotHead);
-                }
-                imported += 1;
-            }
-            for (String error : errors) {
-                logger.info("XXXXX " + error);
-            }
-            for (DepotHead head : customerToDepotHead.values()) {
-                if (errors.size() > 0) {
-                    String path = "/opt/jshERP/upload" + File.separator + "statement" + File.separator;
-                    String name = UUID.randomUUID() + ".xlsx";
-                    generateImportResultStatement(errors, path, name);
-                    head.setFileName("statement" + File.separator + name);
-                }
-            }
-            importDepotHeadAndDetail(customerToDepotItems, customerToDepotHead);
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;
-            info.data = "一共" + total + "条；成功" + imported + "条";
         } catch (BusinessRunTimeException e) {
             throw e;
         } catch (Exception e) {
@@ -1561,118 +1221,7 @@ public class DepotHeadService {
         BaseResponseInfo info = new BaseResponseInfo();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
 
-            List<Person> personList = personService.getAllPerson();
-            Map<String, Long> nameToId = new HashMap<>();
-            personList.stream().forEach(e -> {
-                if (!nameToId.containsKey(e.getName())) {
-                    nameToId.put(e.getName(), e.getId());
-                }
-            });
-
-            Map<String, Map<String, DepotItem>> orderNumberToDepotItems = new HashMap<>();
-            Map<String, DepotHead> orderNumberToDepotHead = new HashMap<>();
-            List<Supplier> supplierList = supplierService.getSupplier();
-            for (int i = 1; i < rightRows; i++) {
-                String date = ExcelUtils.getContent(src, i, 4); //日期
-                Date dateValue;
-                try {
-                    dateValue = new SimpleDateFormat("yyyy/M/d").parse(date);
-                } catch (Exception e) {
-                    continue;
-                }
-                String identifier = ExcelUtils.getContent(src, i, 0); //采购记录id
-                String orderNumber = ExcelUtils.getContent(src, i, 2); //采购单号
-                String applicationNumber = ExcelUtils.getContent(src, i, 3); //申请单号
-                String barCode = ExcelUtils.getContent(src, i, 8); //物料编码
-                String applicant = "管盛"; //采购人
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-                if (mList.isEmpty()) {
-                    continue;
-                }
-                String supplierName = ExcelUtils.getContent(src, i, 6); //供应商
-                String key = date + orderNumber + supplierName;
-                String operNumber = ExcelUtils.getContent(src, i, 5); //数量
-                BigDecimal operNumberValue;
-                try {
-                    operNumberValue = BigDecimal.valueOf(Double.parseDouble(operNumber));
-                } catch (Exception e) {
-                    continue;
-                }
-                if (operNumberValue.compareTo(BigDecimal.ZERO) <= 0) {
-                    continue;
-                }
-
-                String headNumber = "CGDD" + sequenceService.buildOnlyNumber();
-                DepotHead depotHead = new DepotHead();
-                depotHead.setType("其它");
-                depotHead.setSubType("采购订单");
-                depotHead.setNumber(headNumber);
-                depotHead.setDefaultNumber(headNumber);
-                depotHead.setDiscountLastMoney(BigDecimal.ONE);
-                depotHead.setTotalPrice(BigDecimal.ZERO.subtract(BigDecimal.ONE));
-                if (!orderNumberToDepotHead.containsKey(key)) {
-                    depotHead.setRemark(key + ";" + identifier);
-                } else {
-                    orderNumberToDepotHead.get(key).setRemark(
-                            orderNumberToDepotHead.get(key).getRemark() + ";" + identifier);
-                }
-
-                for (Supplier supplier : supplierList) {
-                    if ("供应商".equals(supplier.getType()) && supplierName.equals(supplier.getSupplier())) {
-                        depotHead.setOrganId(supplier.getId());
-                        break;
-                    }
-                }
-                depotHead.setSalesMan(String.valueOf(nameToId.getOrDefault(applicant, 295L)));
-                depotHead.setCreateTime(dateValue);
-                depotHead.setOperTime(dateValue);
-                depotHead.setCreator(63L);
-                depotHead.setPayType("现付");
-                depotHead.setStatus("1");
-                depotHead.setPurchaseStatus("0");
-                depotHead.setDeleteFlag("0");
-
-                DepotItem depotItem = new DepotItem();
-                depotItem.setOperNumber(operNumberValue);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-
-                List<DepotHeadVo4List> list = depotHeadMapperEx.selectByConditionDepotHead("其它", "采购申请", null,
-                        null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null,
-                        null, applicationNumber, null, null);
-                if (list != null && !list.isEmpty()) {
-                    depotHead.setLinkNumber(list.get(0).getNumber());
-                }
-
-                if (!orderNumberToDepotItems.containsKey(key)) {
-                    orderNumberToDepotItems.put(key, new HashMap<>());
-                }
-                orderNumberToDepotItems.get(key).put(barCode, depotItem);
-
-                if (!orderNumberToDepotHead.containsKey(key)) {
-                    orderNumberToDepotHead.put(key, depotHead);
-                }
-            }
-            importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;
@@ -1694,116 +1243,7 @@ public class DepotHeadService {
         BaseResponseInfo info = new BaseResponseInfo();
         try {
             Long beginTime = System.currentTimeMillis();
-            //文件扩展名只能为xls
-            String fileName = file.getOriginalFilename();
-            if (StringUtil.isNotEmpty(fileName)) {
-                String fileExt = fileName.substring(fileName.indexOf(".") + 1);
-                if (!"xls".equals(fileExt)) {
-                    throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_EXTENSION_ERROR_CODE,
-                            ExceptionConstants.MATERIAL_EXTENSION_ERROR_MSG);
-                }
-            }
-            Workbook workbook = Workbook.getWorkbook(file.getInputStream());
-            Sheet src = workbook.getSheet(0);
-            //获取真实的行数，剔除掉空白行
-            int rightRows = ExcelUtils.getRightRows(src);
-            //单次导入超出5000条
-            if (rightRows > 5001) {
-                throw new BusinessRunTimeException(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_CODE,
-                        String.format(ExceptionConstants.MATERIAL_IMPORT_OVER_LIMIT_MSG));
-            }
-            List<DepotAllocation> allocationList = depotAllocationService.getDepotAllocation();
-            Map<String, String> allocationNameToId = new HashMap<>();
-            for (DepotAllocation depotAllocation : allocationList) {
-                allocationNameToId.put(depotAllocation.getAllocation(), depotAllocation.getId().toString());
-            }
 
-            Map<String, Map<String, DepotItem>> orderNumberToDepotItems = new HashMap<>();
-            Map<String, DepotHead> orderNumberToDepotHead = new HashMap<>();
-
-            List<DepotHead> allDepotHeads = getDepotHead();
-            for (int i = 1; i < rightRows; i++) {
-                String purchaseOrderId = ExcelUtils.getContent(src, i, 1); //采购订单
-                String linkNumber = "";
-                Long organId = 0L;
-                List<DepotItem> poItems = new ArrayList<>();
-                for (DepotHead head : allDepotHeads) {
-                    if (head.getRemark() != null && head.getRemark().contains(purchaseOrderId)) {
-                        linkNumber = head.getNumber();
-                        organId = head.getOrganId();
-                        poItems = depotItemService.getListByHeaderId(head.getId());
-                    }
-                }
-                if ("".equals(linkNumber)) {
-                    continue;
-                }
-
-                String date = ExcelUtils.getContent(src, i, 2); //日期
-                Date dateValue;
-                try {
-                    dateValue = new SimpleDateFormat("yyyy/M/d").parse(date);
-                } catch (Exception e) {
-                    continue;
-                }
-
-                String barCode = ExcelUtils.getContent(src, i, 3); //物料编码
-                List<MaterialVo4Unit> mList = materialService.getMaterialByBarCode(barCode);
-                if (mList.isEmpty()) {
-                    continue;
-                }
-
-                String batchNumber = ExcelUtils.getContent(src, i, 6); //批号
-                String allocation = ExcelUtils.getContent(src, i, 9); //货位
-                String operNumber = ExcelUtils.getContent(src, i, 5); //数量
-                BigDecimal operNumberValue;
-                try {
-                    operNumberValue = BigDecimal.valueOf(Double.parseDouble(operNumber));
-                } catch (Exception e) {
-                    continue;
-                }
-                if (operNumberValue.compareTo(BigDecimal.ZERO) <= 0) {
-                    continue;
-                }
-
-                String headNumber = "CGRK" + sequenceService.buildOnlyNumber();
-                DepotHead depotHead = new DepotHead();
-                depotHead.setType("入库");
-                depotHead.setSubType("采购");
-                depotHead.setNumber(headNumber);
-                depotHead.setOrganId(organId);
-                depotHead.setDefaultNumber(headNumber);
-                depotHead.setCreateTime(dateValue);
-                depotHead.setOperTime(dateValue);
-                depotHead.setCreator(63L);
-                depotHead.setPayType("现付");
-                depotHead.setStatus("1");
-                depotHead.setPurchaseStatus("0");
-                depotHead.setDeleteFlag("0");
-                depotHead.setLinkNumber(linkNumber);
-
-                DepotItem depotItem = new DepotItem();
-                depotItem.setSnList(allocationNameToId.getOrDefault(allocation, "564"));
-                depotItem.setDepotId(28L);
-                depotItem.setBatchNumber(batchNumber);
-                depotItem.setOperNumber(operNumberValue);
-                depotItem.setMaterialUnit(mList.get(0).getUnit());
-                for (DepotItem poItem : poItems) {
-                    if (mList.get(0).getId().longValue() == poItem.getMaterialId().longValue()) {
-                        depotItem.setLinkId(poItem.getId());
-                        break;
-                    }
-                }
-
-                if (!orderNumberToDepotItems.containsKey(headNumber)) {
-                    orderNumberToDepotItems.put(headNumber, new HashMap<>());
-                }
-                orderNumberToDepotItems.get(headNumber).put(barCode, depotItem);
-
-                if (!orderNumberToDepotHead.containsKey(headNumber)) {
-                    orderNumberToDepotHead.put(headNumber, depotHead);
-                }
-            }
-            importDepotHeadAndDetail(orderNumberToDepotItems, orderNumberToDepotHead);
             Long endTime = System.currentTimeMillis();
             logger.info("导入耗时：{}", endTime - beginTime);
             info.code = 200;

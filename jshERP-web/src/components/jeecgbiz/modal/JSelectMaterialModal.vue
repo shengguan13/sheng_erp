@@ -68,6 +68,13 @@
               </template>
             </a-row>
           </a-form>
+
+          <!-- 新增：显示当前下级浏览状态 -->
+          <div v-if="currentUpper" style="margin: 8px 0; color: #1890ff; font-size: 14px;">
+            <a-icon type="arrow-left" />
+            当前查看：<strong>{{ currentUpperName || currentUpper }}</strong> 的下级物料
+          </div>
+
           <a-table
             ref="table"
             :scroll="scrollTrigger"
@@ -163,8 +170,8 @@
         title: '选择产品',
         ipagination: {
           current: 1,
-          pageSize: 10,
-          pageSizeOptions: ['10', '20', '30'],
+          pageSize: 30,
+          pageSizeOptions: ['30', '50', '100'],
           showTotal: (total, range) => {
             return range[0] + '-' + range[1] + ' 共' + total + '条'
           },
@@ -183,6 +190,10 @@
         loading: false,
         expandedKeys: [],
         disableMixinCreated: true,
+        // 新增：下级物料状态管理
+        currentUpper: '',
+        currentUpperName: '',
+        isChildrenMode: false
       }
     },
     computed: {
@@ -270,6 +281,8 @@
         this.visible = true;
         this.title = '选择产品'
         this.queryParam.q = barCode
+        // 新增：重置下级状态
+        this.clearUpper()
         this.$nextTick(() => this.$refs.material.focus());
         this.loadTreeData()
         this.getDepotList()
@@ -282,6 +295,12 @@
         param.mpList = getMpListShort(Vue.ls.get('materialPropertyList'))  //扩展属性
         param.page = this.ipagination.current;
         param.rows = this.ipagination.pageSize;
+        // 新增：如果处于下级浏览模式，添加 upper 参数
+        if (this.isChildrenMode && this.currentUpper) {
+          param.upper = this.currentUpper;
+          // 下级浏览时清空类别筛选，避免干扰
+          param.categoryId = '';
+        }
         return filterObj(param);
       },
       getQueryField() {
@@ -295,6 +314,8 @@
         let that = this;
         if (num !== 0) {
           that.queryParam = {};
+          // 新增：重置时清除下级状态
+          that.clearUpper()
           that.loadMaterialData(1);
         }
         that.selectedRowKeys = [];
@@ -308,6 +329,8 @@
         }
       },
       close() {
+        // 新增：关闭时清除下级状态
+        this.clearUpper()
         this.searchReset(0);
         this.visible = false;
       },
@@ -326,23 +349,30 @@
         that.searchReset(0)
         that.close();
       },
+      // 修改：点击下级时使用全局状态
       handleChildren(record) {
         let that = this;
-        that.ipagination.current = 1;
-        that.loading = true
-        let params = this.getQueryParams()//查询条件
-        params.upper = record.mBarCode
-        params.categoryId = ''
-        getMaterialBySelect(params).then((res) => {
-          if (res) {
-            that.dataSource = res.rows
-            that.ipagination.total = res.total
-            that.title = '选择产品'
-          }
-        }).finally(() => {
-          that.loading = false
-        })
-        //that.searchReset(0)
+        if (!record.mBarCode) {
+          this.$message.warning('该物料没有编码，无法查看下级')
+          return
+        }
+        // 设置下级浏览模式
+        this.currentUpper = record.mBarCode
+        this.currentUpperName = record.name || record.mBarCode
+        this.isChildrenMode = true
+        this.ipagination.current = 1
+        // 清空查询关键词
+        this.queryParam.q = ''
+        // 更新标题提示
+        this.title = '查看【' + (record.name || record.mBarCode) + '】的下级物料'
+        // 加载数据
+        this.loadMaterialData()
+      },
+      // 新增：清除下级状态，返回上级
+      clearUpper() {
+        this.currentUpper = ''
+        this.currentUpperName = ''
+        this.isChildrenMode = false
       },
       //获取选择信息
       getSelectMaterialRows(rowId) {
