@@ -81,7 +81,6 @@
         where (di.sn_list = #{allocationId} or di.material_type = #{allocationId})
         and di.delete_flag!=1) tb
         group by bar_code, batch_number
-        order by oper_time asc
     </select>
 
     <select id="getAllocationSum" resultType="java.math.BigDecimal">
